@@ -19,7 +19,7 @@ class AblationPlanTests(unittest.TestCase):
                 for origin in A.ORIGINS:
                     self.assertIn((setup, model, origin), everything)
         self.assertFalse(any(m == "mtgnn" and s == "planA" for s, m, _ in everything))
-        self.assertEqual(len(runs), 26)
+        self.assertEqual(len(runs), 32)             # 26 + V2_shared4 / V3_shared4 at three origins
 
     def test_level_setup_runs_the_published_baselines_only(self):
         runs = A.plan(["level"])
@@ -52,7 +52,11 @@ class AblationPlanTests(unittest.TestCase):
         self.assertEqual(rolling.MODELS["v1s4"], ("v3_single_shared", "shared_four"))
         self.assertEqual(rolling.MODELS["v2"], ("v2_original", "target_specific"))
         self.assertEqual(rolling.MODELS["v3"], ("v3_planned", "union_targets"))
-        self.assertEqual(rolling.MULTI_TASK, {"v3"})
+        self.assertEqual(rolling.MULTI_TASK, {"v3", "v3s4"})
+        self.assertEqual(rolling.MODELS["v2s4"], ("v2_original", "shared_four"))
+        self.assertEqual(rolling.MODELS["v3s4"], ("v3_planned", "shared_four"))
+        self.assertEqual({r for r in A.plan(["planA"]) if not A.done(*r)} - {r for r in A.plan(["planA"])
+                         if r[1] in A.SHARED4}, set())   # in planA only the two post-hoc versions are new
 
 
 if __name__ == "__main__":

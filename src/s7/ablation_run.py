@@ -42,7 +42,8 @@ SETUPS = {"r2": {"target_mode": "change", "use_anchor": False},
           "level": {"target_mode": "level", "use_anchor": False}}
 STGNN = ["v0", "v1", "v1s4", "v2", "v3"]
 LIBRARY = ["gcn_lstm", "tgcn", "a3tgcn", "gconvgru", "graphwavenet"]
-SETUP_MODELS = {"r2": STGNN + ["mtgnn"], "planA": STGNN, "level": LIBRARY + ["mtgnn"]}
+SHARED4 = ["v2s4", "v3s4"]   # post-hoc (DECISIONS 2026-12-01): V2 / V3 without the academic-similarity relation
+SETUP_MODELS = {"r2": STGNN + ["mtgnn"], "planA": STGNN + SHARED4, "level": LIBRARY + ["mtgnn"]}
 ORIGINS = [2022, 2023, 2024]
 REUSED = {("planA", "v0", 2022): "results/step4_relative/v0/origin_2022",
           ("planA", "v0", 2023): "results/step4_relative/v0/origin_2023",
@@ -51,7 +52,8 @@ REUSED = {("planA", "v0", 2022): "results/step4_relative/v0/origin_2022",
           ("planA", "v0", 2024): "results/s6/neural/v0/origin_2024",
           ("planA", "v1", 2024): "results/s6/neural/v1/origin_2024",
           ("r2", "mtgnn", 2024): "results/s6/neural/mtgnn/origin_2024"}
-COST = {"v0": 0, "gcn_lstm": 0, "tgcn": 0, "a3tgcn": 0, "v3": 1, "gconvgru": 1, "graphwavenet": 1,
+COST = {"v0": 0, "gcn_lstm": 0, "tgcn": 0, "a3tgcn": 0, "v3": 1, "v3s4": 1, "gconvgru": 1, "graphwavenet": 1,
+        "v2s4": 2,
         "v1": 2, "v1s4": 2, "v2": 2, "mtgnn": 3}     # rough order: cheapest first
 
 
@@ -146,7 +148,7 @@ def main() -> None:
     a.add_argument("--device", default="cuda")
     o = sub.add_parser("one")
     o.add_argument("--setup", choices=sorted(SETUPS), required=True)
-    o.add_argument("--model", choices=STGNN + LIBRARY + ["mtgnn"], required=True)
+    o.add_argument("--model", choices=STGNN + SHARED4 + LIBRARY + ["mtgnn"], required=True)
     o.add_argument("--origin", type=int, choices=ORIGINS, required=True)
     o.add_argument("--device", default="cuda")
     args = ap.parse_args()
