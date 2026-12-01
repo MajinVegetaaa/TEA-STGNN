@@ -31,8 +31,6 @@ MODELS = {"v0": ("v0_temporal", "none"), "v1": ("v1_original", "target_specific"
           "v1s4": ("v3_single_shared", "shared_four"),    # V1 on the four shared relations ("V1_shared4_single")
           "v2": ("v2_original", "target_specific"),       # V1 + zero-initialised per-target gate
           "v3": ("v3_planned", "union_targets"),          # V2 as one model for all 10 targets (roadmap v3)
-          # post-hoc (DECISIONS 2026-12-01): V2 and V3 on the four shared relations, no academic similarity
-          "v2s4": ("v2_original", "shared_four"), "v3s4": ("v3_planned", "shared_four"),
           "mtgnn": ("mtgnn", "target_specific"),          # MTGNN: no anchor; change (S4/S6) or level label
           # Published baselines (PyG Temporal re-implementations and Graph WaveNet), one combined graph of the
           # target's relations, no anchor, level label as published (S7 baselines, DECISIONS 2026-12-01)
@@ -40,7 +38,7 @@ MODELS = {"v0": ("v0_temporal", "none"), "v1": ("v1_original", "target_specific"
           "a3tgcn": ("a3tgcn", "target_specific"), "gconvgru": ("gconvgru", "target_specific"),
           "graphwavenet": ("graphwavenet", "target_specific")}
 NO_DROPOUT = {"gcn_lstm", "tgcn", "a3tgcn", "gconvgru"}   # these Phase 5 cells have no dropout layer
-MULTI_TASK = {"v3", "v3s4"}                                       # one fit (and one setting choice) for all targets
+MULTI_TASK = {"v3"}                                       # one fit (and one setting choice) for all targets
 BUNDLE = ROOT / "data/graph_v2/pyg/s5_validation"
 OUT = ROOT / "results/step4"
 OUTS = {"change": OUT, "change_relative": ROOT / "results/step4_relative"}   # the second is the post-hoc plan A

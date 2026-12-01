@@ -9,12 +9,7 @@ our STGNN versions, so that every model can be ranked by its mean over the three
 * Graph WaveNet, with the paper's graph: the school graph in both directions plus its self-learned adjacency
 
 Each predicts the raw outcome (the "level", as in the original papers), with no anchor. This is the `level` setup of
-`src/s7/ablation_run.py`.
-
-The same batch also runs **two extra versions of our own model** in the Plan A setup (the final model's setup), for
-2022, 2023 and 2024: V2 and V3 using only the four shared relations (district, geographic, demographic, region), i.e.
-without the academic-similarity relation. That is 6 runs of `--setup planA`; every other Plan A run is already
-complete and is skipped automatically. Plan: DECISIONS.md, 2026-12-01. Like the S7 ablation it is **post-test**: it does not change
+`src/s7/ablation_run.py`. Plan: DECISIONS.md, 2026-12-01. Like the S7 ablation it is **post-test**: it does not change
 the S6 result.
 
 **Protocol (same as the S7 ablation).** For a forecast of year s: train on the years before s−1, choose hidden size
@@ -45,21 +40,16 @@ python src/s7/ablation_run.py one --setup level --model graphwavenet --origin 20
 
 python src/s7/ablation_run.py all --setup level --device cuda 2>&1 | tee s7_baselines.log
 python src/s7/ablation_run.py status --setup level          # should end with "0 of 18 runs pending"
-
-python src/s7/ablation_run.py status --setup planA          # should say "6 of 15 runs pending" (v2s4, v3s4)
-python src/s7/ablation_run.py all --setup planA --device cuda 2>&1 | tee s7_shared4.log
-python src/s7/ablation_run.py status --setup planA          # should end with "0 of 15 runs pending"
 ```
 
 `all` runs the cheapest models first and can be stopped and started again (also in a new Kaggle session): finished
 runs are skipped, and an interrupted run continues from its saved settings and finished seeds.
 
-Always pass `--setup level` or `--setup planA`. Never run `--setup r2`: it is not part of this batch.
+Always pass `--setup level`. The other setups (`r2`, `planA`) are not part of this run.
 
 ## Time
 
-Estimated on a T4: about 1–2 hours for the `level` runs, plus about 30–45 minutes for the 6 Plan A runs
-(V2 takes 7–11 minutes per year, V3 2–8). The five library models take a few minutes per year each. MTGNN runs
+Estimated on a T4: about 1–2 hours in all. The five library models take a few minutes per year each. MTGNN runs
 last and is the slowest (its tuning can go to 100 epochs per target), so a long MTGNN stretch is normal, not a hang. On the laptop CPU, a short 15-epoch fit took 1–9 s for the library models
 and 15 s for MTGNN.
 
@@ -69,9 +59,7 @@ Zip the results and the log and share them (Drive), as before:
 
 ```bash
 cd /kaggle/working/TEA-STGNN
-zip -r s7_baselines_level.zip results/s7_ablation/level results/s7_ablation/_tune2024/level \
-    results/s7_ablation/planA/v2s4 results/s7_ablation/planA/v3s4 \
-    results/s7_ablation/_tune2024/planA/v2s4 results/s7_ablation/_tune2024/planA/v3s4 s7_baselines.log s7_shared4.log
+zip -r s7_baselines_level.zip results/s7_ablation/level results/s7_ablation/_tune2024/level s7_baselines.log
 ```
 
 The report is built on the laptop (it needs the tree forecasts that are only there):
