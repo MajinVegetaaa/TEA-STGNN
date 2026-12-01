@@ -7,7 +7,8 @@ it is the forecast for year t (inputs at year t are history from years before t)
 
 Adaptations (stated in docs/MODELS.md): 7 yearly steps, so temporal kernels {1, 2, 3} with dilations 1 and 2
 (receptive field 7 years) instead of {2, 3, 6, 7}; the learned graph is used together with the yearly v2 relations
-(the paper's option when a graph is known); layer normalisation over channels per school and year (schools appear
+(the paper's option when a graph is known) unless given_graph=False, which uses the learned graph only, the paper's
+default (S7 baselines, DECISIONS 2026-12-01); layer normalisation over channels per school and year (schools appear
 and disappear between years); the official random jitter in the top-k link choice is applied only while
 training, so evaluation is deterministic.
 """
@@ -93,8 +94,9 @@ def shift(x: torch.Tensor, steps: int) -> torch.Tensor:
 class MTGNN(nn.Module):
     def __init__(self, features: int, hidden: int, outputs: int, nodes: int, dropout: float = 0.0,
                  embedding: int = 40, alpha: float = 3.0, top_k: int = 20, beta: float = 0.05, depth: int = 2,
-                 kernels=(1, 2, 3), dilations=(1, 2)):
+                 kernels=(1, 2, 3), dilations=(1, 2), given_graph: bool = True):
         super().__init__()
+        self.given_graph = given_graph
         self.start = nn.Linear(features, hidden)
         self.learner = GraphLearner(nodes, embedding, alpha, top_k)
         self.filters = nn.ModuleList(DilatedInception(hidden, hidden, kernels, d) for d in dilations)
@@ -103,7 +105,7 @@ class MTGNN(nn.Module):
         # per layer: learned graph in both directions (as in MTGNN) + the yearly v2 relations
         self.learned_fwd = nn.ModuleList(MixProp(hidden, hidden, depth, beta) for _ in dilations)
         self.learned_bwd = nn.ModuleList(MixProp(hidden, hidden, depth, beta) for _ in dilations)
-        self.given = nn.ModuleList(MixProp(hidden, hidden, depth, beta) for _ in dilations)
+        self.given = nn.ModuleList(MixProp(hidden, hidden, depth, beta) for _ in dilations) if given_graph else None
         self.norms = nn.ModuleList(nn.LayerNorm(hidden) for _ in dilations)
         self.skip_end = nn.Linear(hidden, hidden)
         self.end = nn.Sequential(nn.ReLU(), nn.Linear(hidden, 2 * hidden), nn.ReLU(), nn.Linear(2 * hidden, outputs))
@@ -119,7 +121,10 @@ class MTGNN(nn.Module):
             h = torch.tanh(self.filters[i](h)) * torch.sigmoid(self.gates[i](h))
             h = self.dropout(h)
             skip = skip + self.skips[i](h)
-            h = self.learned_fwd[i](h, fwd) + self.learned_bwd[i](h, bwd) + self.given[i](h, window.supports)
+            gated = h
+            h = self.learned_fwd[i](gated, fwd) + self.learned_bwd[i](gated, bwd)
+            if self.given_graph:          # same sum, same order as before when the v2 relations are used
+                h = h + self.given[i](gated, window.supports)
             h = self.norms[i](h + residual)
         return self.end(skip + self.skip_end(h))
 

@@ -115,7 +115,8 @@ def origin_tables(origin: int, runs: list[tuple[str, str]]):
             per_seed_ratio[name] = float(np.mean([np.abs(sw[k].to_numpy() - y).mean() / pers for k in sw.columns]))
         for name, p in fixed.items():
             ratio = per_seed_ratio.get(name, np.abs(p - y).mean() / pers)
-            rows.append({"origin": origin, "target": target, "model": name, "n": len(ids), "ratio": ratio})
+            rows.append({"origin": origin, "target": target, "model": name, "n": len(ids), "ratio": ratio,
+                         "mae": ratio * pers, "persistence_mae": pers})
         seeded = {}
         for name, f in preds.items():
             wide = f[f.target == target].pivot_table(index="campus_id", columns="seed", values="y_pred").loc[ids]
@@ -123,8 +124,8 @@ def origin_tables(origin: int, runs: list[tuple[str, str]]):
             if not np.allclose(truth, y):
                 raise SystemExit(f"{origin}/{target}/{name}: truths disagree")
             per = [np.abs(wide[k].to_numpy() - y).mean() / pers for k in SEEDS]
-            rows += [{"origin": origin, "target": target, "model": name, "n": len(ids), "seed": k, "ratio": v}
-                     for k, v in zip(SEEDS, per)]
+            rows += [{"origin": origin, "target": target, "model": name, "n": len(ids), "seed": k, "ratio": v,
+                      "mae": v * pers, "persistence_mae": pers} for k, v in zip(SEEDS, per)]
             seeded[name] = wide.mean(axis=1).to_numpy()
         aligned[target] = {"y": y, "pers": pers, **fixed, **seeded}
     return pd.DataFrame(rows), aligned

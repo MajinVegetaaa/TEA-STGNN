@@ -7,6 +7,9 @@ Setups
   r2     Round 2 design: the model predicts the change from last year's value (persistence anchor, change label).
   planA  Plan A: the model predicts the change from the shrinkage forecast, with each year's statewide mean change
          removed from the training labels (shrinkage anchor, relative-change label).
+  level  S7 baselines (DECISIONS 2026-12-01): the published baselines predicting the raw outcome (no anchor, level
+         label). GCN + LSTM, T-GCN, A3T-GCN, GConvGRU use graph v2; the models that build their own graph follow
+         their paper: MTGNN its learned graph only, Graph WaveNet the given graph + its self-adaptive adjacency.
 Models  v0 (no graph), v1 (V1_original), v1s4 (V1 on the four shared relations), v2 (V1 + gate), v3 (V2 as one
         multi-task model, roadmap v3), and MTGNN (r2 only, as designed).
 Origins 2022 and 2023: train on label years before s-1, choose hidden/dropout/epochs on s-1 (budget B), refit on
@@ -16,7 +19,7 @@ Already available and not re-run: planA V0/V1 at 2022/2023 (results/step4_relati
         2024 (results/s6/neural).
 
     python src/s7/ablation_run.py status
-    python src/s7/ablation_run.py all --device cuda          # every pending run, cheapest first; safe to re-run
+    python src/s7/ablation_run.py all --setup level --device cuda   # every pending run of a setup, cheapest first
     python src/s7/ablation_run.py one --setup r2 --model v2 --origin 2023 --device cuda
 """
 from __future__ import annotations
@@ -35,8 +38,11 @@ sys.path[:0] = [str(ROOT / "src/train"), str(ROOT / "src/models"), str(ROOT / "s
 OUT = ROOT / "results/s7_ablation"
 LOCK = ROOT / "configs/s6_lock.json"
 SETUPS = {"r2": {"target_mode": "change", "use_anchor": False},
-          "planA": {"target_mode": "change_relative", "use_anchor": True}}
+          "planA": {"target_mode": "change_relative", "use_anchor": True},
+          "level": {"target_mode": "level", "use_anchor": False}}
 STGNN = ["v0", "v1", "v1s4", "v2", "v3"]
+LIBRARY = ["gcn_lstm", "tgcn", "a3tgcn", "gconvgru", "graphwavenet"]
+SETUP_MODELS = {"r2": STGNN + ["mtgnn"], "planA": STGNN, "level": LIBRARY + ["mtgnn"]}
 ORIGINS = [2022, 2023, 2024]
 REUSED = {("planA", "v0", 2022): "results/step4_relative/v0/origin_2022",
           ("planA", "v0", 2023): "results/step4_relative/v0/origin_2023",
@@ -45,11 +51,12 @@ REUSED = {("planA", "v0", 2022): "results/step4_relative/v0/origin_2022",
           ("planA", "v0", 2024): "results/s6/neural/v0/origin_2024",
           ("planA", "v1", 2024): "results/s6/neural/v1/origin_2024",
           ("r2", "mtgnn", 2024): "results/s6/neural/mtgnn/origin_2024"}
-COST = {"v0": 0, "v3": 1, "v1": 2, "v1s4": 2, "v2": 2, "mtgnn": 3}     # rough order: cheapest first
+COST = {"v0": 0, "gcn_lstm": 0, "tgcn": 0, "a3tgcn": 0, "v3": 1, "gconvgru": 1, "graphwavenet": 1,
+        "v1": 2, "v1s4": 2, "v2": 2, "mtgnn": 3}     # rough order: cheapest first
 
 
-def plan() -> list[tuple[str, str, int]]:
-    runs = [(s, m, o) for s in SETUPS for m in STGNN + (["mtgnn"] if s == "r2" else []) for o in ORIGINS]
+def plan(setups=None) -> list[tuple[str, str, int]]:
+    runs = [(s, m, o) for s in (setups or SETUPS) for m in SETUP_MODELS[s] for o in ORIGINS]
     return sorted([r for r in runs if r not in REUSED], key=lambda r: (COST[r[1]], r[2], r[0]))
 
 
@@ -69,10 +76,13 @@ def _check(panel, label: str) -> None:
         raise SystemExit(f"{label}: 2018-2023 data differ from the locked data; stop")
 
 
-def _model_args(model: str) -> dict | None:
+def _model_args(model: str, setup: str) -> dict | None:
     if model != "mtgnn":
         return None
-    return json.loads(LOCK.read_text())["models"]["mtgnn"]["model_args"]
+    args = dict(json.loads(LOCK.read_text())["models"]["mtgnn"]["model_args"])
+    if setup == "level":            # the paper's default: the learned graph only (S6/r2 MTGNN also used v2 relations)
+        args["given_graph"] = False
+    return args
 
 
 def one(setup: str, model: str, origin: int, device: str) -> None:
@@ -81,12 +91,12 @@ def one(setup: str, model: str, origin: int, device: str) -> None:
     from data_s5_round2 import load_validation_bundle
     if (setup, model, origin) in REUSED:
         raise SystemExit(f"{setup}/{model}/{origin} is reused from {REUSED[(setup, model, origin)]}")
-    if model == "mtgnn" and setup != "r2":
-        raise SystemExit("MTGNN is run in its designed setup (r2) only")
+    if model not in SETUP_MODELS[setup]:
+        raise SystemExit(f"{model} is not run in setup {setup} (setups: {SETUP_MODELS})")
     if done(setup, model, origin):
         print(f"skip {setup}/{model}/{origin}: complete", flush=True)
         return
-    spec, args = SETUPS[setup], _model_args(model)
+    spec, args = SETUPS[setup], _model_args(model, setup)
     start = time.time()
     val = load_validation_bundle()
     _check(val, "validation bundle")
@@ -115,33 +125,37 @@ def one(setup: str, model: str, origin: int, device: str) -> None:
     print(f"finished {setup}/{model}/{origin} in {time.time() - start:.0f}s", flush=True)
 
 
-def status() -> None:
-    for setup, model, origin in sorted(set(plan()) | set(REUSED)):
+def status(setups=None) -> None:
+    reused = {r for r in REUSED if r[0] in (setups or SETUPS)}
+    for setup, model, origin in sorted(set(plan(setups)) | reused):
         state = "complete" if done(setup, model, origin) else "pending"
         src = "reused" if (setup, model, origin) in REUSED else "s7"
         print(f"{setup:6s} {model:6s} {origin}  {state:8s} ({src})")
-    pending = [r for r in plan() if not done(*r)]
-    print(f"\n{len(pending)} of {len(plan())} runs pending")
+    pending = [r for r in plan(setups) if not done(*r)]
+    print(f"\n{len(pending)} of {len(plan(setups))} runs pending")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status")
+    st = sub.add_parser("status")
+    st.add_argument("--setup", choices=sorted(SETUPS), action="append", help="limit to this setup (repeatable)")
     a = sub.add_parser("all")
+    a.add_argument("--setup", choices=sorted(SETUPS), required=True,
+                   help="run only this setup (r2 2022/2023 were left out on purpose, DECISIONS 2026-11-27)")
     a.add_argument("--device", default="cuda")
     o = sub.add_parser("one")
     o.add_argument("--setup", choices=sorted(SETUPS), required=True)
-    o.add_argument("--model", choices=STGNN + ["mtgnn"], required=True)
+    o.add_argument("--model", choices=STGNN + LIBRARY + ["mtgnn"], required=True)
     o.add_argument("--origin", type=int, choices=ORIGINS, required=True)
     o.add_argument("--device", default="cuda")
     args = ap.parse_args()
     if args.cmd == "status":
-        status()
+        status(args.setup)
     elif args.cmd == "all":
-        for run in plan():
+        for run in plan([args.setup]):
             one(*run, args.device)
-        status()
+        status([args.setup])
     else:
         one(args.setup, args.model, args.origin, args.device)
 

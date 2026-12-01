@@ -31,7 +31,13 @@ MODELS = {"v0": ("v0_temporal", "none"), "v1": ("v1_original", "target_specific"
           "v1s4": ("v3_single_shared", "shared_four"),    # V1 on the four shared relations ("V1_shared4_single")
           "v2": ("v2_original", "target_specific"),       # V1 + zero-initialised per-target gate
           "v3": ("v3_planned", "union_targets"),          # V2 as one model for all 10 targets (roadmap v3)
-          "mtgnn": ("mtgnn", "target_specific")}          # MTGNN: persistence anchor and change label only
+          "mtgnn": ("mtgnn", "target_specific"),          # MTGNN: no anchor; change (S4/S6) or level label
+          # Published baselines (PyG Temporal re-implementations and Graph WaveNet), one combined graph of the
+          # target's relations, no anchor, level label as published (S7 baselines, DECISIONS 2026-12-01)
+          "gcn_lstm": ("gcn_lstm", "target_specific"), "tgcn": ("tgcn", "target_specific"),
+          "a3tgcn": ("a3tgcn", "target_specific"), "gconvgru": ("gconvgru", "target_specific"),
+          "graphwavenet": ("graphwavenet", "target_specific")}
+NO_DROPOUT = {"gcn_lstm", "tgcn", "a3tgcn", "gconvgru"}   # these Phase 5 cells have no dropout layer
 MULTI_TASK = {"v3"}                                       # one fit (and one setting choice) for all targets
 BUNDLE = ROOT / "data/graph_v2/pyg/s5_validation"
 OUT = ROOT / "results/step4"
@@ -68,12 +74,16 @@ def run(model: str, device: str, origins: list[int], target_mode: str = "change"
         scaler = json.loads((BUNDLE / "metadata.json").read_text())["scaler"]
     out_root = out_root or OUTS[target_mode]
     budget = yaml.safe_load((ROOT / "configs/budget.yaml").read_text())
-    if variant == "mtgnn" and (use_anchor or target_mode != "change"):
-        raise ValueError("MTGNN is run as designed in S4: persistence anchor and change label")
+    if variant in runner.BASELINE_VARIANTS and (use_anchor or target_mode not in {"change", "level"}):
+        raise ValueError(f"{variant} is a published baseline: no anchor, change or level label")
+    if target_mode == "level" and variant not in runner.BASELINE_VARIANTS:
+        raise ValueError("the level label is for the published baselines only")
     runner.cfg_model_args = dict(model_args or {})
     runner.campus_ids = panel.campus_ids
     y, lag, mask = runner._target_tensors(panel, device)
     grid = [{"hidden": int(h), "dropout": float(d)} for h in budget["grid"]["hidden"] for d in budget["grid"]["dropout"]]
+    if model in NO_DROPOUT:       # dropout would be a no-op: the duplicate grid points would give identical fits
+        grid = [{"hidden": int(h), "dropout": 0.0} for h in budget["grid"]["hidden"]]
     common = dict(target_mode=target_mode, variant=variant, y=y, lag=lag, eval_mask=mask, lr=budget["lr"],
                   weight_decay=budget["weight_decay"], device=device, gradient_clip_norm=None, config_hash="step4")
     for s in origins:

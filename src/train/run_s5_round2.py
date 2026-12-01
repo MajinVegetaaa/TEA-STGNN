@@ -26,10 +26,20 @@ from data_s5_round2 import load_validation_bundle  # noqa: E402
 from proposed import ProposedSTGNN, ProposedWindow, prepare_proposed  # noqa: E402
 from proposed_round2 import PositiveGateSTGNN, QueryAwareRelationSTGNN, prediction_parameter_grad_norm  # noqa: E402
 from mtgnn import MTGNN, yearly_supports  # noqa: E402
+from families import GCNLSTM, Keep3D  # noqa: E402  (Phase 5 GCN + LSTM and the 3-D output wrapper)
+from phase5_cells import TGCN, GConvGRU as P5GConvGRU  # noqa: E402
+from phase5_cells import GraphWindow as P5Window  # noqa: E402
+import graphwavenet_paper as gwn_paper  # noqa: E402  (Graph WaveNet with the paper's adaptive adjacency)
+from phase5_gcn_lstm import graph_inputs  # noqa: E402  (Phase 5 graph normalisation, unchanged)
 
 COMMON_RELATIONS = ["district", "geographic", "demographic", "region"]
 VALID_VARIANTS = {"v0_temporal", "v1_original", "v1_query", "v2_original", "v2_positive",
                   "v3_single_shared", "v3_multi_shared", "v3_planned", "mtgnn"}
+# PyG Temporal models (re-implemented, matched to the library, DECISIONS 2026-11-22), as in Phase 5: no dropout, one
+# combined graph of the target's relations (v2), single target per fit. Graph WaveNet: the paper's graph (forward and
+# backward transitions of the v2 graph + self-adaptive adjacency), src/models/graphwavenet_paper.py.
+LIBRARY_VARIANTS = {"gcn_lstm", "tgcn", "a3tgcn", "gconvgru", "graphwavenet"}
+BASELINE_VARIANTS = LIBRARY_VARIANTS | {"mtgnn"}      # no anchor; may use the level label
 
 
 def _now() -> str:
@@ -136,9 +146,12 @@ def training_labels(local_y: torch.Tensor, local_lag: torch.Tensor, stop: int, t
     """Training labels for target years 1..stop-1.
 
     change           the school's change from last year (Round 2 default).
+    level            the raw outcome (published MTGNN / PyG Temporal / Graph WaveNet design); no anchor.
     change_relative  that change minus the year's statewide mean change, so a common shock (the COVID swings)
                      is not learned; forecasts still add `center` (~0 here), i.e. no statewide change is assumed.
     """
+    if target_mode == "level":                # the raw outcome, as the published baselines are trained
+        return local_y[1:stop]
     labels = local_y[1:stop] - local_lag[1:stop]
     if target_mode == "change_relative":
         labels = labels - statewide_mean_change(labels)
@@ -255,6 +268,15 @@ def validate_config(cfg: dict) -> None:
 
 
 def _prepare_inputs(panel, relations: list[str], variant: str, device: str) -> object:
+    if variant in LIBRARY_VARIANTS:
+        if not relations:
+            raise ValueError(f"{variant} needs at least one relation")
+        if variant == "graphwavenet":
+            return gwn_paper.prepare(panel.snapshots, relations).to(device)
+        if variant == "gconvgru":                             # window of inputs + one propagation matrix per year
+            values, supports = zip(*[graph_inputs(s, relations, variant) for s in panel.snapshots])
+            return P5Window(torch.stack(values), list(supports)).to(device)
+        return torch.stack([graph_inputs(s, relations, variant) for s in panel.snapshots]).to(device)   # A_norm X
     if variant == "mtgnn":
         x = torch.stack([snap["campus"].x for snap in panel.snapshots])
         supports = yearly_supports(panel.snapshots, relations)
@@ -283,6 +305,16 @@ def _build_model(variant: str, features: int, hidden: int, outputs: int, dropout
     if variant == "v2_positive":
         return PositiveGateSTGNN(features, hidden, outputs, dropout=dropout, relations=relations,
                                  initial_scale=float(cfg_model_args.get("initial_gate_scale", 0.1)))
+    if variant in {"tgcn", "a3tgcn"}:
+        if outputs != 1:
+            raise ValueError("T-GCN / A3T-GCN have a single readout: one target per fit")
+        return Keep3D(TGCN(features, hidden, attention=variant == "a3tgcn"))
+    if variant == "gcn_lstm":
+        return GCNLSTM(features, hidden, outputs)
+    if variant == "gconvgru":                                  # its window holds [X, -A X]
+        return Keep3D(P5GConvGRU(features // 2, hidden, outputs))
+    if variant == "graphwavenet":
+        return gwn_paper.GraphWaveNetPaper(features, hidden, outputs, schools, dropout=dropout)
     if variant == "mtgnn":
         args = {"embedding": 40, "alpha": 3.0, "top_k": 20, "beta": 0.05, "depth": 2,
                 "kernels": (1, 2, 3), "dilations": (1, 2)}
@@ -383,6 +415,11 @@ def fit_trial(*, variant: str, x, y, lag, eval_mask, target_indices: list[int], 
     local_y = y[..., target_indices]
     local_lag = lag[..., target_indices]
     local_base = local_lag if anchor is None else anchor[..., target_indices]   # what the model's change is added to
+    label = "level" if target_mode == "level" else "change"
+    if label == "level":
+        if anchor is not None or variant not in BASELINE_VARIANTS:
+            raise ValueError("the level label is for the published baselines only, without an anchor")
+        local_base = torch.zeros_like(local_lag)                                 # forecast = predicted level
     local_mask = eval_mask[..., target_indices]
     labels = training_labels(local_y, local_base, stop, target_mode)
     observed = labels.isfinite()
@@ -441,7 +478,7 @@ def fit_trial(*, variant: str, x, y, lag, eval_mask, target_indices: list[int], 
         optimizer.step()
         rows_out, val_mae, ratios, val_loss = _prediction_and_metrics(
             model, x, y, lag, eval_mask, target_names, target_indices, center, scale,
-            stop, "change", device=device, target_mode=target_mode, anchor=anchor)
+            stop, label, device=device, target_mode=target_mode, anchor=anchor)
         score = float(np.mean(ratios))
         gates = model.gate.detach().cpu().tolist() if variant == "v2_positive" else []
         item = {"epoch": epoch, "train_loss": float(loss.detach().item()), "validation_loss": val_loss,
@@ -487,7 +524,7 @@ def fit_trial(*, variant: str, x, y, lag, eval_mask, target_indices: list[int], 
         forecasts = normalized * scale + center + local_base[stop]
         output_rows, maes, ratios, val_loss = _prediction_and_metrics(
             model, x, y, lag, eval_mask, target_names, target_indices, center, scale,
-            stop, "change", device=device, target_mode=target_mode, anchor=anchor)
+            stop, label, device=device, target_mode=target_mode, anchor=anchor)
     return {"model": model, "center": center.detach().cpu(), "scale": scale.detach().cpu(),
             "forecast": forecasts.detach().cpu(), "prediction_rows": output_rows,
             "val_mae": maes, "val_ratios": ratios, "val_ratio": float(np.mean(ratios)),
